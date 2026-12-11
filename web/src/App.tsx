@@ -15,8 +15,8 @@ type Msg = {
 type Chat = { id: string; title: string; updatedAt: number; messages: Msg[] };
 
 const MODELS = [
-  { id: "claude-opus-5-5", label: "Opus 5.5" },
   { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
+  { id: "claude-opus-5-5", label: "Opus 5.5" },
   { id: "claude-haiku-5-5", label: "Haiku 5.5" },
 ];
 const EFFORTS = [
@@ -49,7 +49,7 @@ export default function App() {
     () => store.get("workerUrl", "") || import.meta.env.VITE_WORKER_URL || "",
   );
   const [password, setPassword] = useState<string>(() => store.get("password", ""));
-  const [model, setModel] = useState<string>(() => store.get("model", MODELS[0].id));
+  const [model, setModel] = useState<string>(() => store.get("modelChoice", MODELS[0].id));
   const [effort, setEffort] = useState<string>(() => store.get("effort", "medium"));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,7 +60,7 @@ export default function App() {
 
   useEffect(() => store.set("chats", chats), [chats]);
   useEffect(() => store.set("activeId", activeId), [activeId]);
-  useEffect(() => store.set("model", model), [model]);
+  useEffect(() => store.set("modelChoice", model), [model]);
   useEffect(() => store.set("effort", effort), [effort]);
   useEffect(() => {
     if (!workerUrl || !password) setShowSettings(true);
@@ -162,6 +162,14 @@ export default function App() {
     if (id === activeId) setActiveId(null);
   }
 
+  function logOut() {
+    abortRef.current?.abort();
+    setPassword("");
+    store.set("password", "");
+    setShowSidebar(false);
+    setShowSettings(true);
+  }
+
   const sorted = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
@@ -188,9 +196,14 @@ export default function App() {
             </div>
           ))}
         </nav>
-        <button className="settings-link" onClick={() => setShowSettings(true)}>
-          Settings
-        </button>
+        <div className="sidebar-links">
+          <button className="settings-link" onClick={() => setShowSettings(true)}>
+            Settings
+          </button>
+          <button className="settings-link" onClick={logOut}>
+            Log out
+          </button>
+        </div>
       </aside>
 
       <main>

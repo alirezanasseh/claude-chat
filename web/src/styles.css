@@ -46,6 +46,7 @@ button { cursor: pointer; }
 }
 .chat-delete { border: 0; background: none; color: var(--muted); padding: 4px 10px; visibility: hidden; }
 .chat-item:hover .chat-delete { visibility: visible; }
+.sidebar-links { display: flex; justify-content: space-between; }
 .settings-link { border: 0; background: none; color: var(--muted); text-align: left; padding: 8px 10px; }
 
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; }

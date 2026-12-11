@@ -21,7 +21,8 @@ When the limit is reached, the page says so in the chat instead of failing silen
 
 Other things that keep cost down:
 
-- Model picker: **Opus 5.5** (default, best answers), **Sonnet 5.5** (about half the price), **Haiku 5.5** (cheapest).
+- Model picker: **Sonnet 5.5** (default), **Opus 5.5** (best answers, about twice the price), **Haiku 5.5** (cheapest).
+- **Log out** in the sidebar clears the saved password from this browser and asks for it again.
 - Depth picker: **Quick / Normal / Deep** sets Claude's effort (`low` / `medium` / `high`).
 - At most 5 web searches per answer (web search is billed per search on top of tokens).
 - Only the last 20 turns of a chat are sent back to Claude, as plain text.

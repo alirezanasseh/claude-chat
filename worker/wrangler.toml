@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # The GitHub Pages origin (no path, no trailing slash). Add http://localhost:5173 for local dev.
 ALLOWED_ORIGINS = "https://alirezanasseh.github.io,http://localhost:5173"
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 # Secrets (set with `npx wrangler secret put NAME`, never in this file):
 #   ANTHROPIC_API_KEY  - the key from the separate Claude Console workspace
