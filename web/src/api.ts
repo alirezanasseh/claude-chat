@@ -1,6 +1,14 @@
 export type Source = { url: string; title: string; age?: string | null; cited?: boolean };
 
-export type Balance = { credit: number; spent: number; remaining: number; since: string };
+/** How much of the API key's monthly limit is used this month (estimated by the Worker). */
+export type Balance = {
+  month: string;
+  limit: number;
+  currency: string;
+  used: number;
+  percent_left: number;
+  since: string;
+};
 
 export type StreamEvent =
   | { type: "text"; text: string }
@@ -14,6 +22,7 @@ export type StreamEvent =
       output_tokens: number;
       searches: number;
       cost_usd?: number;
+      percent_of_limit?: number | null;
       balance?: Balance | null;
     }
   | { type: "error"; code: string; message: string };
@@ -81,12 +90,11 @@ export async function streamChat(opts: {
   if (buffer.trim()) opts.onEvent(JSON.parse(buffer) as StreamEvent);
 }
 
-async function balanceRequest(workerUrl: string, password: string, init: RequestInit): Promise<Balance | null> {
+export async function getBalance(workerUrl: string, password: string): Promise<Balance | null> {
   let res: Response;
   try {
     res = await fetch(trimSlash(workerUrl) + "/balance", {
-      ...init,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${password}` },
+      headers: { Authorization: `Bearer ${password}` },
     });
   } catch {
     throw new ChatError("network", "Couldn't reach the Worker.");
@@ -100,15 +108,6 @@ function trimSlash(url: string): string {
   let u = url;
   while (u.endsWith("/")) u = u.slice(0, -1);
   return u;
-}
-
-export function getBalance(workerUrl: string, password: string) {
-  return balanceRequest(workerUrl, password, { method: "GET" });
-}
-
-/** Sets the current credit in US dollars; the Worker starts a fresh tally from now. */
-export function setCredit(workerUrl: string, password: string, credit: number) {
-  return balanceRequest(workerUrl, password, { method: "POST", body: JSON.stringify({ credit }) });
 }
 
 /** Removes the inline citation links the page adds, before sending history back. */

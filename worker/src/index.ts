@@ -6,10 +6,13 @@ export interface Env {
   ALLOWED_ORIGINS: string; // comma-separated, e.g. "https://you.github.io,http://localhost:5173"
   DEFAULT_MODEL?: string;
   ANTHROPIC_BASE_URL?: string; // optional, for local testing against a mock
-  BALANCE: KVNamespace; // running tally of estimated spend
+  BALANCE: KVNamespace; // estimated spend per calendar month
+  MONTHLY_LIMIT?: string; // the API key's monthly spend limit, e.g. "5"
+  LIMIT_CURRENCY?: string; // currency of that limit, e.g. "EUR"
+  USD_TO_LIMIT?: string; // how much of that currency one US dollar is, e.g. "0.92"
 }
 
-// Estimated USD prices per million tokens, for the running balance tally.
+// Estimated USD prices per million tokens, for the monthly usage tally.
 // Fallback models are listed too, since a declined request can be answered by one.
 const PRICES: Record<string, { input: number; output: number }> = {
   "claude-opus-5-5": { input: 4, output: 20 },
@@ -20,8 +23,7 @@ const PRICES: Record<string, { input: number; output: number }> = {
   "claude-sonnet-5": { input: 2, output: 10 },
 };
 const WEB_SEARCH_USD = 0.01; // $10 per 1,000 searches
-const BALANCE_KEY = "balance";
-type Balance = { credit: number; spent: number; since: string };
+type MonthTally = { usd: number; since: string };
 
 // Models the page may ask for. Anything else is rejected.
 const MODELS: Record<string, { fallback: boolean }> = {
@@ -36,7 +38,15 @@ const MAX_MESSAGES = 30;
 const MAX_CHARS_PER_MESSAGE = 20_000;
 const MAX_PAUSE_RESUMES = 3;
 
-type BalanceView = { credit: number; spent: number; remaining: number; since: string };
+// How much of the monthly limit is used, as the page shows it.
+type BalanceView = {
+  month: string; // "2026-12"
+  limit: number; // in the limit's currency
+  currency: string;
+  used: number; // estimated, in the limit's currency
+  percent_left: number; // 0-100
+  since: string; // when this month's tally started
+};
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -53,6 +63,7 @@ type OutEvent =
       output_tokens: number;
       searches: number;
       cost_usd: number;
+      percent_of_limit: number | null;
       balance: BalanceView | null;
     }
   | { type: "error"; code: string; message: string };
@@ -75,7 +86,7 @@ export default {
 
     const url = new URL(request.url);
     const isChat = url.pathname === "/chat" && request.method === "POST";
-    const isBalance = url.pathname === "/balance" && (request.method === "GET" || request.method === "POST");
+    const isBalance = url.pathname === "/balance" && request.method === "GET";
     if (!isChat && !isBalance) {
       return json({ code: "not_found", message: "Not found." }, 404, cors);
     }
@@ -91,22 +102,7 @@ export default {
     }
 
     if (isBalance) {
-      if (request.method === "GET") {
-        return json({ balance: await readBalance(env) }, 200, cors);
-      }
-      let credit: unknown;
-      try {
-        credit = ((await request.json()) as { credit?: unknown }).credit;
-      } catch {
-        credit = undefined;
-      }
-      if (typeof credit !== "number" || !Number.isFinite(credit) || credit < 0 || credit > 100_000) {
-        return json({ code: "bad_request", message: "credit must be a number of US dollars." }, 400, cors);
-      }
-      // Setting the credit starts a fresh tally from now.
-      const b: Balance = { credit: Math.round(credit * 100) / 100, spent: 0, since: new Date().toISOString() };
-      await env.BALANCE.put(BALANCE_KEY, JSON.stringify(b));
-      return json({ balance: view(b) }, 200, cors);
+      return json({ balance: await readBalance(env) }, 200, cors);
     }
 
     let body: { messages?: unknown; model?: unknown; effort?: unknown };
@@ -258,6 +254,7 @@ async function runChat(
   }
 
   const balance = await addSpend(env, costUsd);
+  const limit = limitSettings(env);
   await send({
     type: "done",
     model: servedBy,
@@ -265,6 +262,7 @@ async function runChat(
     output_tokens: outputTokens,
     searches,
     cost_usd: costUsd,
+    percent_of_limit: limit ? round((costUsd * limit.rate * 100) / limit.amount, 2) : null,
     balance,
   });
 }
@@ -289,27 +287,60 @@ function estimateCost(model: string, usage: UsageLike): number {
   );
 }
 
-function view(b: Balance): BalanceView {
-  const round = (n: number) => Math.round(n * 10000) / 10000;
-  return { credit: b.credit, spent: round(b.spent), remaining: round(b.credit - b.spent), since: b.since };
+function round(n: number, digits: number): number {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function limitSettings(env: Env): { amount: number; currency: string; rate: number } | null {
+  const amount = Number(env.MONTHLY_LIMIT);
+  const rate = Number(env.USD_TO_LIMIT ?? "1");
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(rate) || rate <= 0) return null;
+  return { amount, currency: env.LIMIT_CURRENCY || "USD", rate };
+}
+
+// Calendar month in UTC, e.g. "2026-12".
+function monthKey(now = new Date()): string {
+  return now.toISOString().slice(0, 7);
+}
+
+function view(env: Env, month: string, t: MonthTally): BalanceView | null {
+  const limit = limitSettings(env);
+  if (!limit) return null;
+  const used = t.usd * limit.rate;
+  const left = Math.min(100, Math.max(0, 100 - (used / limit.amount) * 100));
+  return {
+    month,
+    limit: limit.amount,
+    currency: limit.currency,
+    used: round(used, 4),
+    percent_left: round(left, 1),
+    since: t.since,
+  };
+}
+
+async function readTally(env: Env, month: string): Promise<MonthTally | null> {
+  const raw = await env.BALANCE.get(`spent:${month}`);
+  return raw ? (JSON.parse(raw) as MonthTally) : null;
 }
 
 async function readBalance(env: Env): Promise<BalanceView | null> {
   if (!env.BALANCE) return null;
-  const raw = await env.BALANCE.get(BALANCE_KEY);
-  return raw ? view(JSON.parse(raw) as Balance) : null;
+  const month = monthKey();
+  const t = (await readTally(env, month)) ?? { usd: 0, since: new Date().toISOString() };
+  return view(env, month, t);
 }
 
 // One person uses this page, so a plain read-then-write is good enough here.
 async function addSpend(env: Env, usd: number): Promise<BalanceView | null> {
   if (!env.BALANCE) return null;
   try {
-    const raw = await env.BALANCE.get(BALANCE_KEY);
-    if (!raw) return null;
-    const b = JSON.parse(raw) as Balance;
-    b.spent += usd;
-    await env.BALANCE.put(BALANCE_KEY, JSON.stringify(b));
-    return view(b);
+    const month = monthKey();
+    const t = (await readTally(env, month)) ?? { usd: 0, since: new Date().toISOString() };
+    t.usd += usd;
+    // Keep each month's tally for a year, then let it expire.
+    await env.BALANCE.put(`spent:${month}`, JSON.stringify(t), { expirationTtl: 400 * 24 * 3600 });
+    return view(env, month, t);
   } catch {
     return null;
   }

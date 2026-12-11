@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Balance, ChatError, Source, StreamEvent, getBalance, setCredit, streamChat, stripCitations } from "./api";
+import { Balance, ChatError, Source, StreamEvent, getBalance, streamChat, stripCitations } from "./api";
 
 type Msg = {
   role: "user" | "assistant";
@@ -56,7 +56,6 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
   const [balance, setBalance] = useState<Balance | null | undefined>(undefined); // undefined = not loaded
-  const [showCredit, setShowCredit] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -208,20 +207,7 @@ export default function App() {
             </div>
           ))}
         </nav>
-        {balance !== undefined && (
-          <button className="balance" onClick={() => setShowCredit(true)} title="Estimated from each answer's tokens and searches">
-            {balance ? (
-              <>
-                <span className={balance.remaining < 1 ? "low" : ""}>≈ {formatUsd(balance.remaining, 2)} left</span>
-                <small>
-                  {formatUsd(balance.spent, 2)} used since {new Date(balance.since).toLocaleDateString()}
-                </small>
-              </>
-            ) : (
-              <span>Set your balance</span>
-            )}
-          </button>
-        )}
+        {balance && <LimitBar balance={balance} />}
         <div className="sidebar-links">
           <button className="settings-link" onClick={() => setShowSettings(true)}>
             Settings
@@ -298,17 +284,6 @@ export default function App() {
         </form>
       </main>
 
-      {showCredit && (
-        <CreditDialog
-          current={balance?.remaining ?? null}
-          onClose={() => setShowCredit(false)}
-          onSave={async (credit) => {
-            setBalance(await setCredit(workerUrl, password, credit));
-            setShowCredit(false);
-          }}
-        />
-      )}
-
       {showSettings && (
         <Settings
           workerUrl={workerUrl}
@@ -355,7 +330,8 @@ function applyEvent(m: Msg, e: StreamEvent): Msg {
     case "done": {
       const name = MODELS.find((x) => x.id === e.model)?.label ?? e.model;
       const searches = e.searches ? ` · ${e.searches} search${e.searches > 1 ? "es" : ""}` : "";
-      const cost = typeof e.cost_usd === "number" ? ` · ≈ ${formatUsd(e.cost_usd, 3)}` : "";
+      const cost =
+        typeof e.percent_of_limit === "number" ? ` · ≈ ${formatPercent(e.percent_of_limit)} of monthly limit` : "";
       return {
         ...m,
         meta: `${name}${searches} · ${e.input_tokens.toLocaleString()} in / ${e.output_tokens.toLocaleString()} out tokens${cost}`,
@@ -463,58 +439,40 @@ function SourceCard({ s }: { s: Source & { n: number } }) {
   );
 }
 
-function formatUsd(n: number, digits: number): string {
-  return `$${n.toFixed(digits)}`;
+function formatPercent(n: number): string {
+  if (n > 0 && n < 0.1) return "<0.1%";
+  return `${n < 10 ? n.toFixed(1) : Math.round(n)}%`;
 }
 
-function CreditDialog(props: {
-  current: number | null;
-  onSave: (credit: number) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [value, setValue] = useState(props.current !== null ? props.current.toFixed(2) : "");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+function LimitBar({ balance }: { balance: Balance }) {
+  const left = balance.percent_left;
+  const level = left <= 10 ? "low" : left <= 25 ? "mid" : "";
+  const monthName = new Date(balance.month + "-01T00:00:00Z").toLocaleDateString(undefined, {
+    month: "long",
+    timeZone: "UTC",
+  });
+  const since = new Date(balance.since);
+  const startedMidMonth = since.getUTCDate() > 1 || since.getUTCHours() > 0;
+  const title =
+    `Estimated from each answer's tokens and searches, against your ${balance.limit} ${balance.currency} monthly limit.` +
+    (startedMidMonth ? ` Counted since ${since.toLocaleDateString()}.` : "") +
+    " It doesn't see other use of the API key.";
   return (
-    <div className="modal-backdrop" onClick={props.onClose}>
-      <form
-        className="modal"
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const credit = Number(value.replace(",", "."));
-          if (!Number.isFinite(credit) || credit < 0) {
-            setError("Enter an amount in US dollars, like 25 or 18.40.");
-            return;
-          }
-          setSaving(true);
-          try {
-            await props.onSave(credit);
-          } catch (err) {
-            setError((err as Error).message);
-            setSaving(false);
-          }
-        }}
+    <div className={`limit ${level}`} title={title}>
+      <div className="limit-label">
+        <span>{monthName} limit</span>
+        <span>{Math.round(left)}% left</span>
+      </div>
+      <div
+        className="limit-track"
+        role="progressbar"
+        aria-label="Monthly limit left"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(left)}
       >
-        <h2>Balance</h2>
-        <label>
-          Your Claude credit right now (US dollars)
-          <input inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} placeholder="25.00" required />
-        </label>
-        <p className="hint">
-          Copy it from Plans &amp; Billing in the Claude Console. The page then subtracts the estimated cost of each
-          answer. Set it again after a top-up, or now and then to correct the estimate.
-        </p>
-        {error && <p className="hint error-text">{error}</p>}
-        <div className="modal-actions">
-          <button type="button" className="secondary" onClick={props.onClose}>
-            Cancel
-          </button>
-          <button type="submit" disabled={saving}>
-            Save
-          </button>
-        </div>
-      </form>
+        <div className="limit-fill" style={{ width: `${left}%` }} />
+      </div>
     </div>
   );
 }

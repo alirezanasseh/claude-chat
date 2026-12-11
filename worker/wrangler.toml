@@ -7,8 +7,13 @@ compatibility_flags = ["nodejs_compat"]
 # The GitHub Pages origin (no path, no trailing slash). Add http://localhost:5173 for local dev.
 ALLOWED_ORIGINS = "https://alirezanasseh.github.io,http://localhost:5173"
 DEFAULT_MODEL = "claude-sonnet-5-5"
+# The API key's monthly spend limit, for the "left this month" bar on the page.
+# USD_TO_LIMIT converts the estimated US dollar cost into the limit's currency (1 USD is about 0.92 EUR).
+MONTHLY_LIMIT = "5"
+LIMIT_CURRENCY = "EUR"
+USD_TO_LIMIT = "0.92"
 
-# Running tally of estimated spend, shown on the page as the remaining balance.
+# Estimated spend per calendar month, shown on the page as the share of the limit left.
 [[kv_namespaces]]
 binding = "BALANCE"
 id = "f2280bf76c9e4b108046211de99bfc59"
