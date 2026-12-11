@@ -6,7 +6,22 @@ export interface Env {
   ALLOWED_ORIGINS: string; // comma-separated, e.g. "https://you.github.io,http://localhost:5173"
   DEFAULT_MODEL?: string;
   ANTHROPIC_BASE_URL?: string; // optional, for local testing against a mock
+  BALANCE: KVNamespace; // running tally of estimated spend
 }
+
+// Estimated USD prices per million tokens, for the running balance tally.
+// Fallback models are listed too, since a declined request can be answered by one.
+const PRICES: Record<string, { input: number; output: number }> = {
+  "claude-opus-5-5": { input: 4, output: 20 },
+  "claude-sonnet-5-5": { input: 2, output: 10 },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5 },
+  "claude-opus-5": { input: 5, output: 25 },
+  "claude-opus-4-8": { input: 5, output: 25 },
+  "claude-sonnet-5": { input: 2, output: 10 },
+};
+const WEB_SEARCH_USD = 0.01; // $10 per 1,000 searches
+const BALANCE_KEY = "balance";
+type Balance = { credit: number; spent: number; since: string };
 
 // Models the page may ask for. Anything else is rejected.
 const MODELS: Record<string, { fallback: boolean }> = {
@@ -21,6 +36,8 @@ const MAX_MESSAGES = 30;
 const MAX_CHARS_PER_MESSAGE = 20_000;
 const MAX_PAUSE_RESUMES = 3;
 
+type BalanceView = { credit: number; spent: number; remaining: number; since: string };
+
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
 // Events streamed to the page, one JSON object per line.
@@ -29,7 +46,15 @@ type OutEvent =
   | { type: "searching"; query: string }
   | { type: "sources"; sources: { url: string; title: string; age: string | null }[] }
   | { type: "cite"; sources: { url: string; title: string }[] }
-  | { type: "done"; model: string; input_tokens: number; output_tokens: number; searches: number }
+  | {
+      type: "done";
+      model: string;
+      input_tokens: number;
+      output_tokens: number;
+      searches: number;
+      cost_usd: number;
+      balance: BalanceView | null;
+    }
   | { type: "error"; code: string; message: string };
 
 export default {
@@ -49,7 +74,9 @@ export default {
     }
 
     const url = new URL(request.url);
-    if (url.pathname !== "/chat" || request.method !== "POST") {
+    const isChat = url.pathname === "/chat" && request.method === "POST";
+    const isBalance = url.pathname === "/balance" && (request.method === "GET" || request.method === "POST");
+    if (!isChat && !isBalance) {
       return json({ code: "not_found", message: "Not found." }, 404, cors);
     }
 
@@ -61,6 +88,25 @@ export default {
     const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
     if (!(await safeEqual(given, env.ACCESS_PASSWORD))) {
       return json({ code: "bad_password", message: "Wrong password." }, 401, cors);
+    }
+
+    if (isBalance) {
+      if (request.method === "GET") {
+        return json({ balance: await readBalance(env) }, 200, cors);
+      }
+      let credit: unknown;
+      try {
+        credit = ((await request.json()) as { credit?: unknown }).credit;
+      } catch {
+        credit = undefined;
+      }
+      if (typeof credit !== "number" || !Number.isFinite(credit) || credit < 0 || credit > 100_000) {
+        return json({ code: "bad_request", message: "credit must be a number of US dollars." }, 400, cors);
+      }
+      // Setting the credit starts a fresh tally from now.
+      const b: Balance = { credit: Math.round(credit * 100) / 100, spent: 0, since: new Date().toISOString() };
+      await env.BALANCE.put(BALANCE_KEY, JSON.stringify(b));
+      return json({ balance: view(b) }, 200, cors);
     }
 
     let body: { messages?: unknown; model?: unknown; effort?: unknown };
@@ -129,6 +175,7 @@ async function runChat(
   let inputTokens = 0;
   let outputTokens = 0;
   let servedBy = model;
+  let costUsd = 0;
 
   for (let resume = 0; resume <= MAX_PAUSE_RESUMES; resume++) {
     const stream = client.beta.messages.stream({
@@ -191,8 +238,10 @@ async function runChat(
     inputTokens += final.usage.input_tokens + (final.usage.cache_read_input_tokens ?? 0);
     outputTokens += final.usage.output_tokens;
     servedBy = final.model;
+    costUsd += estimateCost(final.model in PRICES ? final.model : model, final.usage);
 
     if (final.stop_reason === "refusal") {
+      await addSpend(env, costUsd);
       await send({
         type: "error",
         code: "refusal",
@@ -208,13 +257,62 @@ async function runChat(
     break;
   }
 
+  const balance = await addSpend(env, costUsd);
   await send({
     type: "done",
     model: servedBy,
     input_tokens: inputTokens,
     output_tokens: outputTokens,
     searches,
+    cost_usd: costUsd,
+    balance,
   });
+}
+
+type UsageLike = {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+  server_tool_use?: { web_search_requests?: number | null } | null;
+};
+
+function estimateCost(model: string, usage: UsageLike): number {
+  const p = PRICES[model] ?? PRICES["claude-opus-5-5"];
+  const perToken = (usd: number) => usd / 1_000_000;
+  return (
+    usage.input_tokens * perToken(p.input) +
+    (usage.cache_creation_input_tokens ?? 0) * perToken(p.input) * 1.25 +
+    (usage.cache_read_input_tokens ?? 0) * perToken(p.input) * 0.05 +
+    usage.output_tokens * perToken(p.output) +
+    (usage.server_tool_use?.web_search_requests ?? 0) * WEB_SEARCH_USD
+  );
+}
+
+function view(b: Balance): BalanceView {
+  const round = (n: number) => Math.round(n * 10000) / 10000;
+  return { credit: b.credit, spent: round(b.spent), remaining: round(b.credit - b.spent), since: b.since };
+}
+
+async function readBalance(env: Env): Promise<BalanceView | null> {
+  if (!env.BALANCE) return null;
+  const raw = await env.BALANCE.get(BALANCE_KEY);
+  return raw ? view(JSON.parse(raw) as Balance) : null;
+}
+
+// One person uses this page, so a plain read-then-write is good enough here.
+async function addSpend(env: Env, usd: number): Promise<BalanceView | null> {
+  if (!env.BALANCE) return null;
+  try {
+    const raw = await env.BALANCE.get(BALANCE_KEY);
+    if (!raw) return null;
+    const b = JSON.parse(raw) as Balance;
+    b.spent += usd;
+    await env.BALANCE.put(BALANCE_KEY, JSON.stringify(b));
+    return view(b);
+  } catch {
+    return null;
+  }
 }
 
 function toErrorEvent(err: unknown): OutEvent {
@@ -281,7 +379,7 @@ async function safeEqual(a: string, b: string): Promise<boolean> {
 
 function corsHeaders(origin: string | null): Record<string, string> {
   const h: Record<string, string> = {
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",

@@ -23,6 +23,7 @@ Other things that keep cost down:
 
 - Model picker: **Sonnet 5.5** (default), **Opus 5.5** (best answers, about twice the price), **Haiku 5.5** (cheapest).
 - **Log out** in the sidebar clears the saved password from this browser and asks for it again.
+- **Balance** in the sidebar: enter your current Claude credit once (from Plans & Billing in the Claude Console). The Worker keeps a running tally in a Cloudflare KV namespace (`claude-chat-balance`) and subtracts each answer's estimated cost (tokens at list price plus $0.01 per web search). It is an estimate and does not see other use of the same key, so set it again after a top-up or to correct it.
 - Depth picker: **Quick / Normal / Deep** sets Claude's effort (`low` / `medium` / `high`).
 - At most 5 web searches per answer (web search is billed per search on top of tokens).
 - Only the last 20 turns of a chat are sent back to Claude, as plain text.

@@ -8,6 +8,11 @@ compatibility_flags = ["nodejs_compat"]
 ALLOWED_ORIGINS = "https://alirezanasseh.github.io,http://localhost:5173"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 
+# Running tally of estimated spend, shown on the page as the remaining balance.
+[[kv_namespaces]]
+binding = "BALANCE"
+id = "f2280bf76c9e4b108046211de99bfc59"
+
 # Secrets (set with `npx wrangler secret put NAME`, never in this file):
 #   ANTHROPIC_API_KEY  - the key from the separate Claude Console workspace
 #   ACCESS_PASSWORD    - the password the chat page asks for
