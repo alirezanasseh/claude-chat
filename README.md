@@ -68,7 +68,7 @@ npx wrangler deploy
 ### 4. GitHub Pages
 
 1. **Settings > Pages > Build and deployment > Source: GitHub Actions.**
-2. **Settings > Secrets and variables > Actions > Variables > New repository variable:** `WORKER_URL` = the Worker URL from step 3. (A variable, not a secret: the URL isn't secret, the password is.)
+2. **Settings > Secrets and variables > Actions > Variables > New repository variable:** `WORKER_URL` = the Worker URL from step 3. (A variable, not a secret: the URL isn't secret, the password is.) Optional here: the page workflow falls back to `https://claude-chat.alireza-nasseh.workers.dev`.
 3. **Actions > Deploy page > Run workflow.**
 
 The page is then at `https://<your-github-user>.github.io/claude-chat/`. Open it, enter the password once (it's saved in that browser), and ask away.

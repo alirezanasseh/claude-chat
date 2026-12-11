@@ -1,7 +1,7 @@
 name: Deploy Worker
 
 # Runs only when you start it by hand (Actions > Deploy Worker > Run workflow),
-# or on a push that changes worker/ once the Cloudflare secrets exist.
+# or on a push that changes worker/ or this file, once the Cloudflare secrets exist.
 on:
   workflow_dispatch:
   push:
