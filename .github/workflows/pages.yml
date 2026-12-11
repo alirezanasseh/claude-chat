@@ -32,7 +32,8 @@ jobs:
       - run: npm run build
         env:
           # Repo variable (Settings > Secrets and variables > Actions > Variables), not a secret:
-          # the Worker URL is public anyway. The page also lets you set it in Settings.
+          # the Worker URL is public anyway. Without it the build uses the claude-chat Worker below.
+          # The page also lets you set it in Settings.
           VITE_WORKER_URL: ${{ vars.WORKER_URL || 'https://claude-chat.alireza-nasseh.workers.dev' }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
