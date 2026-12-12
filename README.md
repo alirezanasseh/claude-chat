@@ -41,12 +41,14 @@ Service variables:
 
 | Variable | Value |
 |---|---|
-| `ANTHROPIC_API_KEY` | the key from the separate Console workspace (secret) |
-| `ACCESS_PASSWORD` | the password the page asks for (secret; e.g. `openssl rand -base64 24`) |
+| `ANTHROPIC_API_KEY` | copied from the GitHub secret of the same name (see below) |
+| `ACCESS_PASSWORD` | copied from the GitHub secret of the same name (see below) |
 | `ALLOWED_ORIGINS` | `https://alirezanasseh.github.io,http://localhost:5173` |
 | `DEFAULT_MODEL` | `claude-sonnet-5-5` |
 | `MONTHLY_LIMIT`, `LIMIT_CURRENCY`, `USD_TO_LIMIT` | `5`, `EUR`, `0.92` |
 | `DATA_DIR` | `/data` |
+
+`ANTHROPIC_API_KEY` and `ACCESS_PASSWORD` stay in this repo's GitHub secrets, as before. The **Copy secrets to Railway** workflow copies them into the service's variables. It needs one more repo secret, `RAILWAY_TOKEN`: a project token made in Railway under **claude-chat > Settings > Tokens** for the `production` environment. After changing either secret, run **Actions > Copy secrets to Railway > Run workflow**.
 
 Public URL: `https://server-production-b1c16aac.up.railway.app`
 
