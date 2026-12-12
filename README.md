@@ -9,8 +9,6 @@ A personal, Perplexity-style chat page. You type a question, Claude searches the
 browser (GitHub Pages)  --password-->  Railway server  --API key-->  Claude API (+ web search)
 ```
 
-The server used to be a Cloudflare Worker (`worker/`). That folder stays until the old Worker is deleted; nothing on the page uses it any more.
-
 ## Cost control
 
 Use a **separate Claude Console workspace** for this page so its spend is capped on its own:
@@ -58,7 +56,7 @@ Public URL: `https://server-production-b1c16aac.up.railway.app`
 2. Optional: **Settings > Secrets and variables > Actions > Variables:** `SERVER_URL` = the server URL. Without it the page workflow uses the Railway URL above.
 3. **Actions > Deploy page > Run workflow** (it also runs on every push to `main` that changes `web/`).
 
-The page is then at `https://<your-github-user>.github.io/claude-chat/`. Open it, enter the password once (it's saved in that browser), and ask away. A server URL saved in the browser that points at the old `*.workers.dev` Worker is ignored.
+The page is then at `https://<your-github-user>.github.io/claude-chat/`. Open it, enter the password once (it's saved in that browser), and ask away.
 
 GitHub Pages from a **private** repo needs a paid GitHub plan. On the free plan, make the repo public: there are no secrets in the code.
 
