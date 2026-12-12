@@ -1,6 +1,6 @@
 export type Source = { url: string; title: string; age?: string | null; cited?: boolean };
 
-/** How much of the API key's monthly limit is used this month (estimated by the Worker). */
+/** How much of the API key's monthly limit is used this month (estimated by the server). */
 export type Balance = {
   month: string;
   limit: number;
@@ -58,12 +58,12 @@ export async function streamChat(opts: {
     });
   } catch (err) {
     if ((err as Error).name === "AbortError") throw err;
-    throw new ChatError("network", "Couldn't reach the Worker. Check the Worker URL in settings.");
+    throw new ChatError("network", "Couldn't reach the server. Check the server URL in settings.");
   }
 
   if (!res.ok || !res.body) {
     let code = "http_" + res.status;
-    let message = `The Worker answered with status ${res.status}.`;
+    let message = `The server answered with status ${res.status}.`;
     try {
       const data = (await res.json()) as { code?: string; message?: string };
       if (data.code) code = data.code;
@@ -97,7 +97,7 @@ export async function getBalance(workerUrl: string, password: string): Promise<B
       headers: { Authorization: `Bearer ${password}` },
     });
   } catch {
-    throw new ChatError("network", "Couldn't reach the Worker.");
+    throw new ChatError("network", "Couldn't reach the server.");
   }
   const data = (await res.json().catch(() => ({}))) as { balance?: Balance | null; code?: string; message?: string };
   if (!res.ok) throw new ChatError(data.code ?? "http_" + res.status, data.message ?? `Status ${res.status}.`);
