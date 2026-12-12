@@ -40,13 +40,20 @@ const store = {
   },
 };
 
+// A server URL saved in this browser before the move to Railway points at the old Cloudflare Worker.
+// Ignore it so the page uses the built-in Railway URL.
+function savedServerUrl(): string {
+  const saved = store.get("workerUrl", "");
+  return /\.workers\.dev\/?$/.test(saved) ? "" : saved;
+}
+
 const newId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 export default function App() {
   const [chats, setChats] = useState<Chat[]>(() => store.get("chats", []));
   const [activeId, setActiveId] = useState<string | null>(() => store.get("activeId", null));
   const [workerUrl, setWorkerUrl] = useState<string>(
-    () => store.get("workerUrl", "") || import.meta.env.VITE_WORKER_URL || "",
+    () => savedServerUrl() || import.meta.env.VITE_WORKER_URL || "",
   );
   const [password, setPassword] = useState<string>(() => store.get("password", ""));
   const [model, setModel] = useState<string>(() => store.get("modelChoice", MODELS[0].id));
@@ -497,11 +504,11 @@ function Settings(props: {
       >
         <h2>Settings</h2>
         <label>
-          Worker URL
+          Server URL
           <input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://claude-chat.<you>.workers.dev"
+            placeholder="https://<service>.up.railway.app"
             required
           />
         </label>
