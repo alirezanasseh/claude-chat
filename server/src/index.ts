@@ -226,9 +226,13 @@ async function runChat(
         "Answer directly first, then give supporting detail. Keep answers short unless the question needs depth. " +
         "Use Markdown for lists and tables when they help. Write in the language the user writes in. " +
         "When the user asks for a file (a Word document, spreadsheet, PDF, slide deck, chart, CSV and so on), " +
-        "make it with the code execution tool by running Python or bash that writes the file. " +
-        "Every file your code writes is shown to the user as a download, so write only the files they asked for, with clear names. " +
-        "Never say you made a file unless your code wrote it. The code sandbox has no internet access.",
+        "make it with the code execution tool by running Python or bash. " +
+        "Only files saved at the top level of $OUTPUT_DIR reach the user, as download buttons under your answer; files anywhere else stay in the sandbox. " +
+        "$OUTPUT_DIR is new and empty for every bash command, so save or copy the file into it in the same command that finishes it, " +
+        'e.g. `python make_deck.py && cp deck.pptx "$OUTPUT_DIR/" && ls "$OUTPUT_DIR"`, and check the ls output. ' +
+        "To give back a file made earlier in this chat, copy it into $OUTPUT_DIR again. " +
+        "Put only the files the user asked for there, with clear names. Never say you made a file unless the ls shows it in $OUTPUT_DIR. " +
+        "Tell the user the file is in the download button below your answer. The code sandbox has no internet access.",
       messages,
       tools: [
         { type: "web_search_20260318" as const, name: "web_search" as const, max_uses: 5 },
