@@ -299,6 +299,7 @@ async function runChat(
     }
 
     const final = await stream.finalMessage();
+    console.log("answer blocks:", JSON.stringify(final.content.map(describeBlock)));
     for (const block of final.content) await sendFiles(block);
     if (final.container?.id && final.container.id !== containerId) {
       containerId = final.container.id;
@@ -338,6 +339,27 @@ async function runChat(
     percent_of_limit: limit ? round((costUsd * limit.rate * 100) / limit.amount, 2) : null,
     balance,
   });
+}
+
+// Shape of a response block without its text, for the logs.
+function describeBlock(block: Anthropic.Beta.Messages.BetaContentBlock): unknown {
+  if (block.type === "text" || block.type === "thinking") return block.type;
+  if (block.type === "server_tool_use") {
+    const cmd = (block.input as { command?: unknown })?.command;
+    return { type: block.type, name: block.name, command: typeof cmd === "string" ? cmd.slice(0, 200) : undefined };
+  }
+  const content = (block as { content?: unknown }).content;
+  if (content && typeof content === "object" && !Array.isArray(content)) {
+    const c = content as Record<string, unknown>;
+    return {
+      type: block.type,
+      contentType: c.type,
+      keys: Object.keys(c),
+      outputs: Array.isArray(c.content) ? c.content : undefined,
+      error: c.error_code,
+    };
+  }
+  return { type: block.type, items: Array.isArray(content) ? content.length : undefined };
 }
 
 function makeClient(env: Env): Anthropic {
