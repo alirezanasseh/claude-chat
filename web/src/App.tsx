@@ -1,13 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ElementType, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Balance, ChatError, Source, StreamEvent, getBalance, streamChat, stripCitations } from "./api";
+import {
+  Balance,
+  ChatError,
+  OutFile,
+  Source,
+  StreamEvent,
+  downloadFile,
+  getBalance,
+  streamChat,
+  stripCitations,
+} from "./api";
 
 type Msg = {
   role: "user" | "assistant";
   content: string;
   sources?: Source[];
   searches?: string[];
+  files?: OutFile[];
+  container?: string;
   meta?: string;
   error?: string;
   pending?: boolean;
@@ -126,6 +138,7 @@ export default function App() {
       }
     }
     const toSend = [...history.slice(-HISTORY_SENT), { role: "user" as const, content: question }];
+    const container = [...chat.messages].reverse().find((m) => m.container)?.container;
 
     setChats((cs) =>
       cs.map((c) =>
@@ -154,7 +167,16 @@ export default function App() {
     };
 
     try {
-      await streamChat({ workerUrl, password, model, effort, messages: toSend, signal: controller.signal, onEvent });
+      await streamChat({
+        workerUrl,
+        password,
+        model,
+        effort,
+        messages: toSend,
+        container,
+        signal: controller.signal,
+        onEvent,
+      });
     } catch (err) {
       if ((err as Error).name === "AbortError") {
         updateLast(chatId, (m) => ({ ...m, meta: "Stopped" }));
@@ -188,6 +210,14 @@ export default function App() {
     setShowSettings(true);
   }
 
+  async function download(file: OutFile) {
+    try {
+      await downloadFile(workerUrl, password, file);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Couldn't download this file.");
+    }
+  }
+
   const sorted = [...chats].sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
@@ -201,6 +231,7 @@ export default function App() {
             <div key={c.id} className={`chat-item ${c.id === activeId ? "active" : ""}`}>
               <button
                 className="chat-title"
+                dir={textDir(c.title)}
                 onClick={() => {
                   setActiveId(c.id);
                   setShowSidebar(false);
@@ -255,7 +286,9 @@ export default function App() {
               <p>Claude searches the web when it needs to and shows where its answer came from.</p>
             </div>
           ) : (
-            active.messages.map((m, i) => (m.role === "user" ? <UserMsg key={i} m={m} /> : <AnswerMsg key={i} m={m} />))
+            active.messages.map((m, i) =>
+              m.role === "user" ? <UserMsg key={i} m={m} /> : <AnswerMsg key={i} m={m} onDownload={download} />,
+            )
           )}
           <div ref={bottomRef} />
         </section>
@@ -270,6 +303,7 @@ export default function App() {
           <textarea
             value={input}
             placeholder={active ? "Ask a follow-up" : "Ask anything"}
+            dir={textDir(input) ?? "auto"}
             rows={1}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -334,6 +368,10 @@ function applyEvent(m: Msg, e: StreamEvent): Msg {
       }
       return { ...m, sources, content: m.content + " " + marks.join("") };
     }
+    case "file":
+      return { ...m, files: [...(m.files ?? []).filter((f) => f.id !== e.file.id), e.file] };
+    case "container":
+      return { ...m, container: e.id };
     case "done": {
       const name = MODELS.find((x) => x.id === e.model)?.label ?? e.model;
       const searches = e.searches ? ` · ${e.searches} search${e.searches > 1 ? "es" : ""}` : "";
@@ -349,11 +387,82 @@ function applyEvent(m: Msg, e: StreamEvent): Msg {
   }
 }
 
-function UserMsg({ m }: { m: Msg }) {
-  return <div className="user-msg">{m.content}</div>;
+type HastNode = { type: string; tagName?: string; value?: string; children?: HastNode[] };
+
+const RTL_CHAR = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/gu;
+const LETTER = /\p{L}/gu;
+
+/** Right-to-left when most letters are from a right-to-left script, so a Persian line that starts with an English word still reads right to left. */
+function textDir(text: string): "rtl" | "ltr" | undefined {
+  const letters = text.match(LETTER)?.length ?? 0;
+  if (!letters) return undefined;
+  const rtl = text.match(RTL_CHAR)?.length ?? 0;
+  return rtl >= letters - rtl ? "rtl" : "ltr";
 }
 
-function AnswerMsg({ m }: { m: Msg }) {
+// Inline code is usually an English name or path, so it doesn't decide the direction.
+function hastText(node: HastNode | undefined): string {
+  if (!node) return "";
+  if (node.type === "text") return node.value ?? "";
+  if (node.tagName === "code" || node.tagName === "pre") return "";
+  return (node.children ?? []).map(hastText).join("");
+}
+
+function directed<T extends ElementType>(Tag: T) {
+  return ({ node, ...props }: ComponentProps<T> & { node?: HastNode }) => {
+    const Component = Tag as ElementType;
+    return <Component {...props} dir={textDir(hastText(node))} />;
+  };
+}
+
+const DIRECTED_BLOCKS = Object.fromEntries(
+  (["p", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "td", "th", "table"] as const).map(
+    (tag) => [tag, directed(tag)],
+  ),
+);
+
+function UserMsg({ m }: { m: Msg }) {
+  return (
+    <div className="user-msg" dir={textDir(m.content)}>
+      {m.content}
+    </div>
+  );
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function FileCard({ f, onDownload }: { f: OutFile; onDownload: (f: OutFile) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const ext = f.name.includes(".") ? f.name.split(".").pop()!.slice(0, 4).toUpperCase() : "FILE";
+  return (
+    <button
+      className="file"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        await onDownload(f);
+        setBusy(false);
+      }}
+    >
+      <span className="file-ext">{ext}</span>
+      <span className="source-body">
+        <span className="source-title" dir="ltr">
+          {f.name}
+        </span>
+        <span className="source-host">{busy ? "Downloading…" : `${formatSize(f.size)} · Download`}</span>
+      </span>
+      <span className="file-icon" aria-hidden>
+        ↓
+      </span>
+    </button>
+  );
+}
+
+function AnswerMsg({ m, onDownload }: { m: Msg; onDownload: (f: OutFile) => Promise<void> }) {
   const cited = (m.sources ?? []).map((s, i) => ({ ...s, n: i + 1 })).filter((s) => s.cited);
   const others = (m.sources ?? []).map((s, i) => ({ ...s, n: i + 1 })).filter((s) => !s.cited);
   const lastSearch = m.searches?.[m.searches.length - 1];
@@ -375,6 +484,7 @@ function AnswerMsg({ m }: { m: Msg }) {
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
+              ...DIRECTED_BLOCKS,
               a: ({ href, children }) => {
                 const text = String(Array.isArray(children) ? children.join("") : children ?? "");
                 if (/^\d+$/.test(text)) {
@@ -398,6 +508,14 @@ function AnswerMsg({ m }: { m: Msg }) {
       ) : m.pending ? (
         <div className="thinking">{lastSearch !== undefined ? "Reading results…" : "Thinking…"}</div>
       ) : null}
+
+      {m.files && m.files.length > 0 && (
+        <div className="files">
+          {m.files.map((f) => (
+            <FileCard key={f.id} f={f} onDownload={onDownload} />
+          ))}
+        </div>
+      )}
 
       {m.error && <div className="error">{m.error}</div>}
 

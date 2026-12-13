@@ -1,5 +1,8 @@
 export type Source = { url: string; title: string; age?: string | null; cited?: boolean };
 
+/** A file Claude made with code execution, kept in the Claude Files API. */
+export type OutFile = { id: string; name: string; size: number; mime: string };
+
 /** How much of the API key's monthly limit is used this month (estimated by the server). */
 export type Balance = {
   month: string;
@@ -15,6 +18,8 @@ export type StreamEvent =
   | { type: "searching"; query: string }
   | { type: "sources"; sources: { url: string; title: string; age: string | null }[] }
   | { type: "cite"; sources: { url: string; title: string }[] }
+  | { type: "file"; file: OutFile }
+  | { type: "container"; id: string }
   | {
       type: "done";
       model: string;
@@ -42,6 +47,7 @@ export async function streamChat(opts: {
   model: string;
   effort: string;
   messages: { role: "user" | "assistant"; content: string }[];
+  container?: string;
   signal: AbortSignal;
   onEvent: (e: StreamEvent) => void;
 }): Promise<void> {
@@ -53,7 +59,12 @@ export async function streamChat(opts: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${opts.password}`,
       },
-      body: JSON.stringify({ messages: opts.messages, model: opts.model, effort: opts.effort }),
+      body: JSON.stringify({
+        messages: opts.messages,
+        model: opts.model,
+        effort: opts.effort,
+        container: opts.container,
+      }),
       signal: opts.signal,
     });
   } catch (err) {
@@ -102,6 +113,30 @@ export async function getBalance(workerUrl: string, password: string): Promise<B
   const data = (await res.json().catch(() => ({}))) as { balance?: Balance | null; code?: string; message?: string };
   if (!res.ok) throw new ChatError(data.code ?? "http_" + res.status, data.message ?? `Status ${res.status}.`);
   return data.balance ?? null;
+}
+
+/** Fetches a file through the server (it holds the API key) and saves it in the browser. */
+export async function downloadFile(workerUrl: string, password: string, file: OutFile): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(trimSlash(workerUrl) + "/files/" + encodeURIComponent(file.id), {
+      headers: { Authorization: `Bearer ${password}` },
+    });
+  } catch {
+    throw new ChatError("network", "Couldn't reach the server.");
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+    throw new ChatError(data.code ?? "http_" + res.status, data.message ?? `Status ${res.status}.`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function trimSlash(url: string): string {

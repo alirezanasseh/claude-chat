@@ -25,6 +25,7 @@ Other things that keep cost down:
 - **Log out** in the sidebar clears the saved password from this browser and asks for it again.
 - **Monthly limit bar** in the sidebar: shows how much of the API key's monthly spend limit is left this month, as a percentage. The server estimates each answer's cost (tokens at list price plus $0.01 per web search), converts it with `USD_TO_LIMIT` and keeps a per-month tally in `balance.json` on the service's Railway volume (`/data`). Set the limit with the `MONTHLY_LIMIT`, `LIMIT_CURRENCY` and `USD_TO_LIMIT` service variables. It is an estimate and does not see other use of the same key.
 - Depth picker: **Quick / Normal / Deep** sets Claude's effort (`low` / `medium` / `high`).
+- **Files**: Claude can make files (Word, Excel, PDF, charts, CSV) with the code execution tool. Each one shows as a card under the answer; the server fetches it from the Claude Files API with its key. Code execution costs nothing extra when web search is on, as it is here. The files stay in the workspace's Files API storage until deleted there.
 - At most 5 web searches per answer (web search is billed per search on top of tokens).
 - Only the last 20 turns of a chat are sent back to Claude, as plain text.
 - Each answer shows its model, search count and token usage underneath.

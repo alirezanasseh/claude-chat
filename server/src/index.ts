@@ -52,6 +52,10 @@ type BalanceView = {
 };
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
+type OutFile = { id: string; name: string; size: number; mime: string };
+
+const FILE_ID = /^file_[A-Za-z0-9_-]{1,200}$/;
+const CONTAINER_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
 // Events streamed to the page, one JSON object per line.
 type OutEvent =
@@ -59,6 +63,8 @@ type OutEvent =
   | { type: "searching"; query: string }
   | { type: "sources"; sources: { url: string; title: string; age: string | null }[] }
   | { type: "cite"; sources: { url: string; title: string }[] }
+  | { type: "file"; file: OutFile }
+  | { type: "container"; id: string }
   | {
       type: "done";
       model: string;
@@ -93,7 +99,8 @@ async function handle(request: Request, env: Env, store: BalanceStore): Promise<
   const url = new URL(request.url);
   const isChat = url.pathname === "/chat" && request.method === "POST";
   const isBalance = url.pathname === "/balance" && request.method === "GET";
-  if (!isChat && !isBalance) {
+  const fileMatch = request.method === "GET" ? /^\/files\/([^/]+)$/.exec(url.pathname) : null;
+  if (!isChat && !isBalance && !fileMatch) {
     return json({ code: "not_found", message: "Not found." }, 404, cors);
   }
 
@@ -110,8 +117,11 @@ async function handle(request: Request, env: Env, store: BalanceStore): Promise<
   if (isBalance) {
     return json({ balance: await readBalance(env, store) }, 200, cors);
   }
+  if (fileMatch) {
+    return downloadFile(env, fileMatch[1], cors);
+  }
 
-  let body: { messages?: unknown; model?: unknown; effort?: unknown };
+  let body: { messages?: unknown; model?: unknown; effort?: unknown; container?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -132,6 +142,8 @@ async function handle(request: Request, env: Env, store: BalanceStore): Promise<
     typeof body.effort === "string" && (EFFORTS as readonly string[]).includes(body.effort)
       ? (body.effort as Effort)
       : "medium";
+  const container =
+    typeof body.container === "string" && CONTAINER_ID.test(body.container) ? body.container : undefined;
 
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
@@ -141,7 +153,7 @@ async function handle(request: Request, env: Env, store: BalanceStore): Promise<
   const send = (e: OutEvent) =>
     writer.write(encoder.encode(JSON.stringify(e) + "\n")).catch(() => {});
 
-  void runChat(env, store, model, effort, messages, send)
+  void runChat(env, store, model, effort, messages, container, send)
     .catch((err) => {
       console.error("chat failed:", err);
       return send(toErrorEvent(err));
@@ -164,12 +176,10 @@ async function runChat(
   model: string,
   effort: Effort,
   history: ChatMessage[],
+  previousContainer: string | undefined,
   send: (e: OutEvent) => Promise<void>,
 ) {
-  const client = new Anthropic({
-    apiKey: env.ANTHROPIC_API_KEY,
-    ...(env.ANTHROPIC_BASE_URL ? { baseURL: env.ANTHROPIC_BASE_URL } : {}),
-  });
+  const client = makeClient(env);
   const today = new Date().toISOString().slice(0, 10);
 
   const messages: Anthropic.Beta.Messages.BetaMessageParam[] = history.map((m) => ({
@@ -182,23 +192,65 @@ async function runChat(
   let outputTokens = 0;
   let servedBy = model;
   let costUsd = 0;
+  // The page sends back the container of the chat's last answer, so files made earlier in the chat
+  // can be read and changed. It may have expired; then the answer starts in a new one.
+  let containerId = previousContainer;
+  const sentFiles = new Set<string>();
+
+  const sendFiles = async (block: Anthropic.Beta.Messages.BetaContentBlock) => {
+    if (block.type !== "bash_code_execution_tool_result" && block.type !== "code_execution_tool_result") return;
+    const result = block.content;
+    if (!("content" in result) || !Array.isArray(result.content)) return;
+    for (const out of result.content) {
+      if (sentFiles.has(out.file_id)) continue;
+      sentFiles.add(out.file_id);
+      try {
+        const meta = await client.files.retrieveMetadata(out.file_id);
+        await send({
+          type: "file",
+          file: { id: meta.id, name: meta.filename, size: meta.size_bytes, mime: meta.mime_type },
+        });
+      } catch (err) {
+        console.error("could not read file metadata:", err);
+      }
+    }
+  };
 
   for (let resume = 0; resume <= MAX_PAUSE_RESUMES; resume++) {
-    const stream = client.beta.messages.stream({
+    const params = {
       model,
       max_tokens: 32000,
       system:
         `You are a research assistant in a personal chat page. Today is ${today}. ` +
         "Search the web whenever the question needs current, local or specific facts, and don't search for things you can answer reliably without it. " +
         "Answer directly first, then give supporting detail. Keep answers short unless the question needs depth. " +
-        "Use Markdown for lists and tables when they help. Write in the language the user writes in.",
+        "Use Markdown for lists and tables when they help. Write in the language the user writes in. " +
+        "When the user asks for a file (a Word document, spreadsheet, PDF, slide deck, chart, CSV and so on), " +
+        "make it with the code execution tool by running Python or bash that writes the file. " +
+        "Every file your code writes is shown to the user as a download, so write only the files they asked for, with clear names. " +
+        "Never say you made a file unless your code wrote it. The code sandbox has no internet access.",
       messages,
-      tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 5 }],
+      tools: [
+        { type: "web_search_20260318" as const, name: "web_search" as const, max_uses: 5 },
+        { type: "code_execution_20260521" as const, name: "code_execution" as const },
+      ],
+      ...(containerId ? { container: containerId } : {}),
       output_config: { effort },
       ...(MODELS[model].fallback
         ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }
         : {}),
-    });
+    };
+    let stream = client.beta.messages.stream(params);
+    if (containerId && resume === 0) {
+      try {
+        await stream.withResponse();
+      } catch (err) {
+        if (!(err instanceof Anthropic.APIError) || !/container/i.test(err.message)) throw err;
+        containerId = undefined;
+        delete (params as { container?: string }).container;
+        stream = client.beta.messages.stream(params);
+      }
+    }
 
     // Per text block: the sources it cites, sent once the block ends.
     const blockCites = new Map<number, Map<string, string>>();
@@ -213,6 +265,8 @@ async function runChat(
           type: "sources",
           sources: block.content.map((r) => ({ url: r.url, title: r.title, age: r.page_age })),
         });
+      } else {
+        void sendFiles(block);
       }
     });
 
@@ -241,6 +295,11 @@ async function runChat(
     }
 
     const final = await stream.finalMessage();
+    for (const block of final.content) await sendFiles(block);
+    if (final.container?.id && final.container.id !== containerId) {
+      containerId = final.container.id;
+      await send({ type: "container", id: containerId });
+    }
     inputTokens += final.usage.input_tokens + (final.usage.cache_read_input_tokens ?? 0);
     outputTokens += final.usage.output_tokens;
     servedBy = final.model;
@@ -275,6 +334,37 @@ async function runChat(
     percent_of_limit: limit ? round((costUsd * limit.rate * 100) / limit.amount, 2) : null,
     balance,
   });
+}
+
+function makeClient(env: Env): Anthropic {
+  return new Anthropic({
+    apiKey: env.ANTHROPIC_API_KEY,
+    ...(env.ANTHROPIC_BASE_URL ? { baseURL: env.ANTHROPIC_BASE_URL } : {}),
+  });
+}
+
+async function downloadFile(env: Env, fileId: string, cors: Record<string, string>): Promise<Response> {
+  if (!FILE_ID.test(fileId)) return json({ code: "bad_request", message: "Bad file id." }, 400, cors);
+  const client = makeClient(env);
+  try {
+    const meta = await client.files.retrieveMetadata(fileId);
+    const content = await client.files.download(fileId);
+    return new Response(content.body, {
+      headers: {
+        ...cors,
+        "Content-Type": meta.mime_type || "application/octet-stream",
+        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(meta.filename)}`,
+        "Access-Control-Expose-Headers": "Content-Disposition",
+        "Cache-Control": "private, max-age=3600",
+      },
+    });
+  } catch (err) {
+    if (err instanceof Anthropic.NotFoundError) {
+      return json({ code: "not_found", message: "This file is gone." }, 404, cors);
+    }
+    console.error("file download failed:", err);
+    return json({ code: "file_error", message: "Couldn't download this file." }, 502, cors);
+  }
 }
 
 type UsageLike = {
