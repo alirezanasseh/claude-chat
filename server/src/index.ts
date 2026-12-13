@@ -195,24 +195,26 @@ async function runChat(
   // The page sends back the container of the chat's last answer, so files made earlier in the chat
   // can be read and changed. It may have expired; then the answer starts in a new one.
   let containerId = previousContainer;
-  const sentFiles = new Set<string>();
+  // Each file's lookup runs while the answer streams; all must finish before the stream closes.
+  const fileSends = new Map<string, Promise<void>>();
+  const sendFile = async (fileId: string) => {
+    try {
+      const meta = await client.files.retrieveMetadata(fileId);
+      await send({
+        type: "file",
+        file: { id: meta.id, name: meta.filename, size: meta.size_bytes, mime: meta.mime_type },
+      });
+    } catch (err) {
+      console.error("could not read file metadata:", err);
+    }
+  };
 
-  const sendFiles = async (block: Anthropic.Beta.Messages.BetaContentBlock) => {
+  const sendFiles = (block: Anthropic.Beta.Messages.BetaContentBlock) => {
     if (block.type !== "bash_code_execution_tool_result" && block.type !== "code_execution_tool_result") return;
     const result = block.content;
     if (!("content" in result) || !Array.isArray(result.content)) return;
     for (const out of result.content) {
-      if (sentFiles.has(out.file_id)) continue;
-      sentFiles.add(out.file_id);
-      try {
-        const meta = await client.files.retrieveMetadata(out.file_id);
-        await send({
-          type: "file",
-          file: { id: meta.id, name: meta.filename, size: meta.size_bytes, mime: meta.mime_type },
-        });
-      } catch (err) {
-        console.error("could not read file metadata:", err);
-      }
+      if (!fileSends.has(out.file_id)) fileSends.set(out.file_id, sendFile(out.file_id));
     }
   };
 
@@ -270,7 +272,7 @@ async function runChat(
           sources: block.content.map((r) => ({ url: r.url, title: r.title, age: r.page_age })),
         });
       } else {
-        void sendFiles(block);
+        sendFiles(block);
       }
     });
 
@@ -299,8 +301,7 @@ async function runChat(
     }
 
     const final = await stream.finalMessage();
-    console.log("answer blocks:", JSON.stringify(final.content.map(describeBlock)));
-    for (const block of final.content) await sendFiles(block);
+    for (const block of final.content) sendFiles(block);
     if (final.container?.id && final.container.id !== containerId) {
       containerId = final.container.id;
       await send({ type: "container", id: containerId });
@@ -327,6 +328,7 @@ async function runChat(
     break;
   }
 
+  await Promise.all(fileSends.values());
   const balance = await addSpend(env, store, costUsd);
   const limit = limitSettings(env);
   await send({
@@ -339,27 +341,6 @@ async function runChat(
     percent_of_limit: limit ? round((costUsd * limit.rate * 100) / limit.amount, 2) : null,
     balance,
   });
-}
-
-// Shape of a response block without its text, for the logs.
-function describeBlock(block: Anthropic.Beta.Messages.BetaContentBlock): unknown {
-  if (block.type === "text" || block.type === "thinking") return block.type;
-  if (block.type === "server_tool_use") {
-    const cmd = (block.input as { command?: unknown })?.command;
-    return { type: block.type, name: block.name, command: typeof cmd === "string" ? cmd.slice(0, 200) : undefined };
-  }
-  const content = (block as { content?: unknown }).content;
-  if (content && typeof content === "object" && !Array.isArray(content)) {
-    const c = content as Record<string, unknown>;
-    return {
-      type: block.type,
-      contentType: c.type,
-      keys: Object.keys(c),
-      outputs: Array.isArray(c.content) ? c.content : undefined,
-      error: c.error_code,
-    };
-  }
-  return { type: block.type, items: Array.isArray(content) ? content.length : undefined };
 }
 
 function makeClient(env: Env): Anthropic {
