@@ -34,7 +34,7 @@ Other things that keep cost down:
 
 ### 1. Railway
 
-The service runs in the Railway project **claude-chat**, service **server**, deployed from this repo's `server/` folder by the **Deploy server** workflow on every push to `main` that changes it (Railway's own auto deploy needs its GitHub App on the repo, which isn't installed). It has a 500 MB volume at `/data` for the spend tally and a health check at `/health`.
+The service runs in the Railway project **claude-chat**, service **server**, built from this repo's `server/` folder on every push to `main` that changes it. It has a 500 MB volume at `/data` for the spend tally and a health check at `/health`.
 
 Service variables:
 
@@ -47,7 +47,7 @@ Service variables:
 | `MONTHLY_LIMIT`, `LIMIT_CURRENCY`, `USD_TO_LIMIT` | `5`, `EUR`, `0.92` |
 | `DATA_DIR` | `/data` |
 
-`ANTHROPIC_API_KEY` and `ACCESS_PASSWORD` stay in this repo's GitHub secrets, as before. The **Deploy server** workflow copies them into the service's variables before each deploy. It needs one more repo secret, `RAILWAY_TOKEN`: a project token made in Railway under **claude-chat > Settings > Tokens** for the `production` environment. After changing either secret, run **Actions > Deploy server > Run workflow**.
+`ANTHROPIC_API_KEY` and `ACCESS_PASSWORD` stay in this repo's GitHub secrets, as before. The **Copy secrets to Railway** workflow copies them into the service's variables. It needs one more repo secret, `RAILWAY_TOKEN`: a project token made in Railway under **claude-chat > Settings > Tokens** for the `production` environment. After changing either secret, run **Actions > Copy secrets to Railway > Run workflow**.
 
 Public URL: `https://server-production-b1c16aac.up.railway.app`
 
